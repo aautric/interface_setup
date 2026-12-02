@@ -66,6 +66,9 @@ TIME_BIN = 25             # frames per bin of the residual vs time (check only)
 POLY_DEGREE = 4           # smoothing of log F
 BACKGROUND_FRAMES = 100   # frames of the median background
 LEVELS = (0.9, 0.8, 0.5)  # area of the channel above these fractions of the maximum
+INTERP_STEP = 0.2         # um, grid of the map interpolated from the trajectories
+INTERP_SIGMA = 0.4        # um, Gaussian kernel of that interpolation (keeps ~1 um structure)
+INTERP_MIN_COVER = 0.5    # covered where the smoothed detection count >= this x one isolated detection
 
 
 # ---------------------------------------------------------------- loading
@@ -602,7 +605,7 @@ def save_trajectories(maps, field_um, path, low=0.3, high=1.1):
     for row, name in enumerate(CHANNELS):
         m = maps[name]
         x0, y0 = margin, margin + row * (h + gap)
-        draw.rectangle([x0, y0, x0 + w, y0 + h], fill="white", outline="black")
+        draw.rectangle([x0, y0, x0 + w, y0 + h], fill="black", outline="black")
         draw.text((x0, y0 - 18), f"{name} channel: bead trajectories, colour = flux / brightness "
                   f"of the bead (x right, y up, um from the channel centre)", fill="black")
         x, y, track, frame = m["x_um"], m["y_um"], m["det_track"], m["det_frame"]
@@ -632,9 +635,94 @@ def save_trajectories(maps, field_um, path, low=0.3, high=1.1):
     picture.save(path)
 
 
+def interpolated_map(x, y, values, field_um, step=INTERP_STEP, sigma=INTERP_SIGMA):
+    """Map of the illumination interpolated from the detections along the trajectories (no model):
+    Gaussian-weighted mean (sigma um) of the values at (x, y) (um, channel frame) on a grid of step um.
+    Returns (map, coverage, xs, ys); map NaN where no detection lies within ~2 sigma (coverage =
+    smoothed number of detections per grid cell)."""
+    nx, ny = int(round(field_um[0] / step)), int(round(field_um[1] / step))
+    edges_x = np.linspace(-field_um[0] / 2, field_um[0] / 2, nx + 1)
+    edges_y = np.linspace(-field_um[1] / 2, field_um[1] / 2, ny + 1)
+    values = np.asarray(values, float)
+    ok = np.isfinite(values)
+    total, _, _ = np.histogram2d(y[ok], x[ok], bins=(edges_y, edges_x), weights=values[ok])
+    count, _, _ = np.histogram2d(y[ok], x[ok], bins=(edges_y, edges_x))
+    s = sigma / step
+    total, count = ndimage.gaussian_filter(total, s), ndimage.gaussian_filter(count, s)
+    peak = 1 / (2 * np.pi * s * s)  # smoothed count of one isolated detection at its centre
+    covered = count >= INTERP_MIN_COVER * peak
+    image = np.where(covered, total / np.where(count > 0, count, 1), np.nan)
+    return image, count, (edges_x[:-1] + edges_x[1:]) / 2, (edges_y[:-1] + edges_y[1:]) / 2
+
+
+def save_interpolated(maps, field_um, path, low=0.3, high=1.1):
+    """THE main figure: per channel, the illumination interpolated from the bead trajectories
+    (interpolated_map of flux / brightness of the bead), gray scale, black = no bead passed."""
+    from PIL import Image, ImageDraw
+    scale = 14
+    margin, gap, bar = 30, 60, 70
+    w, h = int(field_um[0] * scale), int(field_um[1] * scale)
+    picture = Image.new("RGB", (w + 2 * margin, 2 * (h + gap) + margin + bar), "white")
+    draw = ImageDraw.Draw(picture)
+    for row, name in enumerate(CHANNELS):
+        m = maps[name]
+        image = m["interpolated"]
+        x0, y0 = margin, margin + row * (h + gap)
+        tile = Image.fromarray(scale_colors(np.flipud(image), low, high)).resize((w, h), Image.BILINEAR)
+        picture.paste(tile, (x0, y0))
+        u = m["interpolated_stats"]
+        draw.text((x0, y0 - 34), f"{name} channel: illumination interpolated from the bead trajectories "
+                  f"(flux / brightness of the bead, Gaussian {INTERP_SIGMA} um), x right, y up", fill="black")
+        draw.text((x0, y0 - 18), f"covered {100 * u['covered_fraction']:.0f} % of the field; relative to "
+                  f"the 99th percentile: min {u['min_over_max']:.2f}, CV {u['cv_percent']:.1f} %, "
+                  f"area > 90 / 80 / 50 %: {100 * u['area_above_90_percent']:.0f} / "
+                  f"{100 * u['area_above_80_percent']:.0f} / {100 * u['area_above_50_percent']:.0f} %",
+                  fill="black")
+    y0 = margin + 2 * (h + gap) - 30
+    values = np.linspace(low, high, w)
+    picture.paste(Image.fromarray(np.repeat(scale_colors(values, low, high)[None], 14, axis=0)), (margin, y0))
+    for v in (low, 0.5, 0.8, 1.0, high):
+        px = margin + (v - low) / (high - low) * w
+        draw.line([px, y0 + 14, px, y0 + 20], fill="black")
+        draw.text((px - 10, y0 + 22), f"{v:.1f}", fill="black")
+    draw.text((margin, y0 + 40), "scale: 1 = maximum of the smooth model; black = no bead passed there",
+              fill="black")
+    picture.save(path)
+
+
+def interpolated_stats(image):
+    """Uniformity of an interpolated map over its covered part, relative to its 99th percentile
+    (robust maximum)."""
+    covered = np.isfinite(image)
+    values = image[covered]
+    top = float(np.percentile(values, 99))
+    stats = {"covered_fraction": float(covered.mean()), "max_99th_percentile": top,
+             "min_over_max": float(np.percentile(values, 1) / top),
+             "cv_percent": float(100 * values.std() / values.mean())}
+    for level in LEVELS:
+        stats[f"area_above_{int(level * 100)}_percent"] = float(np.mean(values >= level * top))
+    return stats
+
+
+def add_interpolation(maps, field_um):
+    """Interpolated map + its statistics in maps[name] (from det_relative, x_um, y_um; the outliers
+    left out by the robust fit, det_weight 0, are left out here too)."""
+    for name in CHANNELS:
+        m = maps[name]
+        values = np.where(m["det_weight"] > 0, m["det_relative"], np.nan)
+        image, cover, xs, ys = interpolated_map(m["x_um"], m["y_um"], values, field_um)
+        m.update(interpolated=image, interpolated_cover=cover, interpolated_xs=xs, interpolated_ys=ys,
+                 interpolated_stats=interpolated_stats(image))
+
+
 def scale_colors(values, low, high):
-    """RGB (uint8) of values with the colour scale of the maps (dark blue - yellow)."""
-    return colormap(np.asarray(values, float), low, high)
+    """RGB (uint8) of values on a linear gray scale, dark gray (low) to white (high), for a black
+    background; NaN black."""
+    values = np.asarray(values, float)
+    t = np.clip((values - low) / (high - low), 0, 1)
+    gray = 40 + 215 * np.nan_to_num(t)
+    gray[np.isnan(values)] = 0
+    return np.repeat(gray[..., None], 3, axis=-1).astype(np.uint8)
 
 
 def contour(draw, image, origin, size):
@@ -665,6 +753,9 @@ def run(folder, index=0, frame_step=1, progress=print):
     stack, metadata = load(folder, index)
     geometry, geometry_path = newest_geometry()
     result, maps = analyse(stack, metadata, geometry, frame_step, progress)
+    add_interpolation(maps, result["field_um"])
+    for name in CHANNELS:
+        result["channels"][name]["interpolated"] = maps[name].pop("interpolated_stats")
     now = datetime.now()
     out = results_folder(folder)
     os.makedirs(out, exist_ok=True)
@@ -687,7 +778,24 @@ def run(folder, index=0, frame_step=1, progress=print):
         json.dump(summary, f, indent=2)
     save_figure(result, maps, name + ".png")
     save_trajectories(maps, result["field_um"], name + "_trajectories.png")
+    for n in CHANNELS:
+        maps[n]["interpolated_stats"] = result["channels"][n]["interpolated"]
+    save_interpolated(maps, result["field_um"], interpolated_path(folder, name))
     return name + ".json", summary
+
+
+def interpolated_path(folder, name):
+    """Path of the interpolated map: the name of the results, prefixed by the folder and subfolder
+    of the recording (e.g. 2026_12_02_test_size_fov_testnewillu_0_illumination_<date>_interpolated.png),
+    so that a copy of it still says where it comes from."""
+    folder = os.path.abspath(folder)
+    root = os.path.abspath(ACQUISITION_ROOT)
+    if os.path.normcase(folder).startswith(os.path.normcase(root) + os.sep):
+        parts = os.path.relpath(folder, root).split(os.sep)
+    else:
+        parts = [os.path.basename(os.path.dirname(folder)), os.path.basename(folder)]
+    prefix = "_".join(p for p in parts if p)
+    return os.path.join(os.path.dirname(name), f"{prefix}_{os.path.basename(name)}_interpolated.png")
 
 
 def summary_lines(summary):
