@@ -25,7 +25,10 @@ Steps:
 5. Results: uniformity (min / max, CV, area above 90 / 80 / 50 %), position of the maximum,
    Gaussian widths, top vs bottom, beads vs background, residual vs time.
 
-Files next to the recording, X_illumination_<YYYY_MM_DD_HHMMSS>.json / .npz / .png.
+Results are kept apart from the raw data: X_illumination_<YYYY_MM_DD_HHMMSS>.json / .npz / .png /
+_trajectories.png in ANALYSIS_ROOT, same sub-path as the recording under ACQUISITION_ROOT (e.g.
+D:\\BUMBLEBEE_acquisitions\\2026_12_02_test_size_fov\\test2 -> D:\\BUMBLEBEE_analysis\\2026_12_02_test_size_fov\\test2;
+a recording elsewhere: <folder>_analysis next to it). The recording itself is only read.
 Only numpy, scipy.ndimage and tifffile (no np.linalg: it crashes setup_env).
 
 Command line: python illumination_beads.py <folder> [index] [frame step]
@@ -41,7 +44,10 @@ from scipy import ndimage
 
 from bfp_analysis import least_squares, solve
 from channels_geometry import CHANNELS, to_local
+from saving import ACQUISITION_ROOT
 from slm_phase_analysis import colormap, open_stack
+
+ANALYSIS_ROOT = r"D:\BUMBLEBEE_analysis"  # results of the analyses, apart from the raw data
 
 PIXEL_UM = 0.0682         # Prime, um per pixel at the sample (channels_geometry)
 APERTURE = 5              # px, radius of the disk summed for the flux of a bead
@@ -645,12 +651,24 @@ def contour(draw, image, origin, size):
 # ---------------------------------------------------------------- run
 
 
+def results_folder(folder):
+    """Folder of the results of a recording folder: same sub-path under ANALYSIS_ROOT as under
+    ACQUISITION_ROOT, or <folder>_analysis for a recording elsewhere (raw data folders only read)."""
+    folder = os.path.abspath(folder)
+    root = os.path.abspath(ACQUISITION_ROOT)
+    if os.path.normcase(folder).startswith(os.path.normcase(root) + os.sep):
+        return os.path.join(ANALYSIS_ROOT, os.path.relpath(folder, root))
+    return folder.rstrip("\\/") + "_analysis"
+
+
 def run(folder, index=0, frame_step=1, progress=print):
     stack, metadata = load(folder, index)
     geometry, geometry_path = newest_geometry()
     result, maps = analyse(stack, metadata, geometry, frame_step, progress)
     now = datetime.now()
-    name = os.path.join(folder, f"{index}_illumination_{now:%Y_%m_%d_%H%M%S}")
+    out = results_folder(folder)
+    os.makedirs(out, exist_ok=True)
+    name = os.path.join(out, f"{index}_illumination_{now:%Y_%m_%d_%H%M%S}")
     lasers = metadata.get("devices", {}).get("lasers", {})
     summary = {"type": "illumination_beads", "date": now.isoformat(timespec="seconds"),
                "recording": os.path.join(folder, f"{index}_0.tiff"),
