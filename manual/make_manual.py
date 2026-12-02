@@ -96,11 +96,17 @@ def pdf():
         size = os.path.getsize(temporary) if os.path.exists(temporary) else -1
     if not os.path.exists(temporary):
         raise RuntimeError("Edge did not write the PDF")
+    other = PDF[:-len(".pdf")] + " (new).pdf"
     try:
         os.replace(temporary, PDF)
         print("PDF:", PDF)
+        if os.path.exists(other):  # leftover of an earlier run with the PDF open: now outdated
+            try:
+                os.remove(other)
+                print("Removed the outdated", other)
+            except PermissionError:
+                print(f"{other} is outdated but open in another program: delete it after closing it.")
     except PermissionError:  # open in Acrobat Reader...
-        other = PDF[:-len(".pdf")] + " (new).pdf"
         os.replace(temporary, other)
         print(f"{PDF} is open in another program: saved as {other}; close the reader and "
               f"run again to replace it.")
