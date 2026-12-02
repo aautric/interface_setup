@@ -331,7 +331,7 @@ For long runs, lock the focus (Perfect Focus) and let the setup stabilise first:
   <li><b>Galvos</b>: where the beam goes in the back focal plane.
     <ul>
       <li><i>Fixed beam: angle, direction</i>: angle in the glass, as in Modular (0 = epi; TIRF above 62.6&deg;), direction of the tilt.</li>
-      <li><i>360&deg; circle: half angle</i>: the beam turns on a cone (100 points, 6.67 ms per turn, as Modular).</li>
+      <li><i>360&deg; circle: half angle</i>: the beam turns on a cone. <b>Turn</b>: time of one turn (default 6.67 ms = 100 points, as Modular; 1.33&ndash;400 ms). The camera is not synchronised with the galvos: choose an exposure that is a whole number of turns (shown under the box), otherwise some directions are lit one more turn than others in each frame.</li>
       <li><i>Fixed beam: galvo X, Y</i>: raw galvo position (-8000 to 8000).</li>
     </ul></li>
   <li><b>Angles of</b>: each line has its own galvo calibration (from Modular: the 561 uses <i>centrage</i>, the others <i>Calib 100x 1.49 NA</i>). The angles use the calibration of the first line ticked, or of the line chosen here. <b>Calibration</b> and <b>Incidence</b> show what is used.</li>
@@ -417,6 +417,10 @@ mask_0 = np.array(Image.open("3_slm_masks/0.png"))</code></pre></li>
 <h2>16. Version history</h2>
 <table>
   <tr><th>Date</th><th>Changes</th></tr>
+  <tr><td>02/12/2026</td><td>
+    <ul>
+      <li>Lasers panel: speed of the 360&deg; circle (<b>Turn</b>, ms per turn), saved with the acquisitions.</li>
+    </ul></td></tr>
   <tr><td>04/11/2026</td><td>
     <ul>
       <li>New calibration <b>Input polar SLM</b>: polarization reaching the SLM (analyzer right before it, time series for each of the 9 plate angles); not tested on the setup yet.</li>

@@ -1901,6 +1901,13 @@ class LaserPanel(DevicePanel):
         self.direction = spin_box(0, 359.9, 0, " deg", decimals=1)
         self.direction.setWrapping(True)
         self.direction.setToolTip("Direction of the tilt (azimuth in the BFP, 0 = galvo +X)")
+        self.ring_period = spin_box(1.34, 400, 6.67, " ms per turn", decimals=2)
+        self.ring_period.setToolTip(
+            "Speed of the 360° circle: time of one turn (rounded to a whole number of points of "
+            "the card, 15000 points/s; Modular: 6.67 ms). The camera is not synchronised with "
+            "the galvos: use an exposure that is a whole number of turns.")
+        self.ring_info = QtWidgets.QLabel("-")
+        self.ring_info.setWordWrap(True)
         self.galvo_x = spin_box(-8000, 8000, 0)
         self.galvo_y = spin_box(-8000, 8000, 0)
         for box in (self.galvo_x, self.galvo_y):
@@ -1917,6 +1924,8 @@ class LaserPanel(DevicePanel):
         form.addRow("Mode", self.mode)
         form.addRow("Angle", self.angle)
         form.addRow("Direction", self.direction)
+        form.addRow("Turn", self.ring_period)
+        form.addRow("", self.ring_info)
         form.addRow("Galvo X", self.galvo_x)
         form.addRow("Galvo Y", self.galvo_y)
         form.addRow("Angles of", self.geometry_line)
@@ -1927,6 +1936,8 @@ class LaserPanel(DevicePanel):
             box.setKeyboardTracking(False)  # applied on Enter / arrows, not at each key
             box.valueChanged.connect(self.apply_geometry)
         self.geometry_line.currentIndexChanged.connect(self.apply_geometry_line)
+        self.ring_period.setKeyboardTracking(False)
+        self.ring_period.valueChanged.connect(self.apply_ring_period)
         self.on_button = QtWidgets.QPushButton("Laser OFF - click to switch on")
         self.on_button.setCheckable(True)
         self.on_button.setMinimumHeight(40)
@@ -1999,6 +2010,8 @@ class LaserPanel(DevicePanel):
         mode = self.mode.currentIndex()
         self.angle.setEnabled(mode in (0, 1))
         self.direction.setEnabled(mode == 0)
+        self.ring_period.setEnabled(mode == 1)
+        self.ring_info.setVisible(mode == 1)
         self.galvo_x.setEnabled(mode == 2)
         self.galvo_y.setEnabled(mode == 2)
         self.geometry_line.setEnabled(mode in (0, 1))
@@ -2008,6 +2021,12 @@ class LaserPanel(DevicePanel):
             name = self.geometry_line.currentText()
             self.run(self.device.set_geometry_line, None if name == self.AUTO_LINE else name)
 
+    def apply_ring_period(self):
+        """Speed of the circle; the box shows the period actually used (whole points)."""
+        if self.device is None:
+            return
+        self.run(self.device.set_ring_period, self.ring_period.value())
+
     def apply_geometry(self):
         self.update_mode_widgets()
         if self.device is None:
@@ -2016,6 +2035,10 @@ class LaserPanel(DevicePanel):
         if mode == 0:
             self.run(self.device.set_angle, self.angle.value(), self.direction.value())
         elif mode == 1:
+            try:
+                self.device.set_ring_period(self.ring_period.value())
+            except Exception as error:
+                show_error(self, error)
             self.run(self.device.set_ring, self.angle.value())
         else:
             self.run(self.device.set_point, self.galvo_x.value(), self.galvo_y.value())
@@ -2051,6 +2074,13 @@ class LaserPanel(DevicePanel):
                                            f"half axes {ax:.0f}, {ay:.0f}")
         except RuntimeError as error:
             self.calibration_label.setText(str(error))
+        period = self.device.ring_period_ms()
+        self.ring_period.blockSignals(True)  # the period actually used (whole points)
+        self.ring_period.setValue(period)
+        self.ring_period.blockSignals(False)
+        self.ring_info.setText(
+            f"{self.device.ring_points} points, {1000 / period:.1f} turns/s; camera exposure: a "
+            f"multiple of {period:.2f} ms (e.g. {10 * period:.1f} or {15 * period:.1f} ms)")
         incidence = self.device.incidence()
         if incidence is None:
             x, y = self.device.frame_points()[0]

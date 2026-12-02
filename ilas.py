@@ -60,7 +60,8 @@ TIRF_CODE_OFFSET = 1000  # Modular's TIRF colour codes (an arbitrary code such a
 CHANNEL_CODE = {1: 10, 2: 10, 3: 100, 4: 100, 5: 1000, 6: 1000}  # Modular GetCodeForChannel
 PALETTE = 0              # palette written (Modular: 0 for TIRF)
 CHANNELS = range(1, 7)
-RING_POINTS = 100        # points of a 360 deg circle (Modular: 100, 6.67 ms per turn)
+RING_POINTS = 100        # points of a 360 deg circle by default (Modular: 100, 6.67 ms per turn)
+MIN_RING_POINTS = MIN_POINTS  # fastest circle: 20 points (1.33 ms per turn at 15000 points/s)
 
 
 # ---------------------------------------------------------------- LD2000 structures
@@ -221,6 +222,7 @@ class ILas:
         self.enabled = {name: False for name in self.lines}  # lines on when the laser is on
         self.geometry_line = None   # line whose calibration sets the angles (None: first enabled)
         self.shape = {"mode": "angle", "angle_deg": 0.0, "direction_deg": 0.0}
+        self.ring_points = RING_POINTS  # points per turn of the circle: sets its speed
         self.is_on = False
         self.written_code = None    # colour code of our palette entry on the card
         self.serial_number = None
@@ -388,6 +390,28 @@ class ILas:
         """Fixed beam at galvo units (x, y)."""
         self._set_shape({"mode": "point", "x": float(x), "y": float(y)})
 
+    def points_per_second(self):
+        return self.pps or POINTS_PER_SECOND
+
+    def ring_period_ms(self):
+        """Time of one turn of the circle (ms)."""
+        return 1000 * self.ring_points / self.points_per_second()
+
+    def set_ring_period(self, period_ms):
+        """Speed of the circle: time of one turn (ms), rounded to a whole number of points
+        (MIN_RING_POINTS to MAX_POINTS); applied at once if the circle is playing. Returns the
+        period actually used."""
+        points = int(round(period_ms / 1000 * self.points_per_second()))
+        if not MIN_RING_POINTS <= points <= MAX_POINTS:
+            raise ValueError(f"Circle of {period_ms} ms per turn: must be "
+                             f"{1000 * MIN_RING_POINTS / self.points_per_second():.2f}-"
+                             f"{1000 * MAX_POINTS / self.points_per_second():.0f} ms "
+                             f"({MIN_RING_POINTS}-{MAX_POINTS} points).")
+        self.ring_points = points
+        if self.shape["mode"] == "ring":
+            self._apply()
+        return self.ring_period_ms()
+
     def _set_shape(self, shape):
         old = self.shape
         self.shape = shape
@@ -407,8 +431,9 @@ class ILas:
         if self.shape["mode"] == "angle":
             phi = math.radians(self.shape["direction_deg"])
             return [(cx + r * ax * math.cos(phi), cy + r * ay * math.sin(phi))] * MIN_POINTS
-        return [(cx + r * ax * math.cos(2 * math.pi * k / RING_POINTS),
-                 cy + r * ay * math.sin(2 * math.pi * k / RING_POINTS)) for k in range(RING_POINTS)]
+        n = self.ring_points
+        return [(cx + r * ax * math.cos(2 * math.pi * k / n),
+                 cy + r * ay * math.sin(2 * math.pi * k / n)) for k in range(n)]
 
     def _write_frame(self, frame, xy, code):
         """Points of a frame, written one by one (Modular's 64-bit way), the rest deleted.
@@ -495,6 +520,10 @@ class ILas:
         x, y = self.frame_points()[0] if self.shape["mode"] != "ring" else (None, None)
         if x is not None:
             galvos.update(x=round(x, 1), y=round(y, 1))
+        else:  # circle: its speed (the camera is not synchronised with it)
+            galvos.update(ring_points=self.ring_points,
+                          ring_period_ms=round(self.ring_period_ms(), 4),
+                          turns_per_second=round(1000 / self.ring_period_ms(), 3))
         return {"device": self.name, "serial_number": self.serial_number,
                 "laser_on": self.is_on,
                 "lines": {name: {"wavelength_nm": line["wavelength"], "enabled": self.enabled[name],

@@ -338,7 +338,12 @@ Lasers (iLas) panel (ilas.py; tested on the card 2026-11-03 with the 561 nm)
   Galvos                     fixed beam: angle (deg in the glass, 0 = epi) and
                              direction; 360 deg circle: half angle; fixed beam:
                              galvo X, Y (-8000...8000)
-  Angles of                  line whose galvo calibration sets the angles (default:
+  Turn                       circle only: ms per turn (default 6.67 = 100 points
+                             as Modular; 1.33-400 ms, whole points of the card at
+                             15000 points/s). The camera is not synchronised with
+                             the galvos: choose an exposure that is a whole number
+                             of turns (shown under the box)
+  Angles of                 line whose galvo calibration sets the angles (default:
                              the first line ticked); calibration and incidence shown
                              (epi / HiLo / TIRF above 62.6 deg, NA)
   Calibration...             to come: angle and power calibrations of the lines

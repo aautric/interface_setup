@@ -15,8 +15,8 @@ How the iLas2 works
 - One Pangolin QM2000 PCI card ("QM2000 PCI Device", serial 9437) drives
   - the galvos (X / Y outputs): where the beam is in the back focal plane (BFP), i.e. the
     incidence angle (epi, HiLo, TIRF) and its direction. The card plays a frame of points in
-    a loop: one point repeated = fixed beam; 100 points on a circle = 360 deg TIRF (6.67 ms
-    per turn at 15000 points/s, as Modular);
+    a loop: one point repeated = fixed beam; N points on a circle = 360 deg TIRF (default 100:
+    6.67 ms per turn at 15000 points/s, as Modular; set in the panel, 20-6000 points);
   - the laser powers: colour channels 1-6 (analog 0-255). Each point has a colour code, and
     the palette entry (colour register) of the code gives the value of each channel. On the
     Oxxius combiner (USB "Oxxius System", serial BTC-00523; Oxxius software) the 561 nm
@@ -77,10 +77,12 @@ Bumblebee panel "Lasers (iLas)" (under the microscope, piezo and filter wheels)
 Connect (asks for confirmation; the lasers stay at power 0), the big Laser ON / OFF button
 (red when on), one row per line (tick = used when on, power in %, channel and calibration in
 grey), galvos: mode (fixed beam: angle + direction; 360 deg circle: half angle; fixed beam:
-galvo X, Y), "Angles of" (line whose calibration is used), calibration and incidence shown.
+galvo X, Y), circle speed ("Turn": ms per turn, rounded to whole points; the camera is not
+synchronised with the galvos: use an exposure that is a whole number of turns), "Angles of"
+(line whose calibration is used), calibration and incidence shown.
 "Calibration..." (to come): a window for the angle and power calibrations. Saved with each
 acquisition: X.json > devices > lasers (lines, powers, laser on, galvo mode / angle / position,
-calibration, incidence). Disconnect switches the lasers off.
+calibration, incidence; circle: ring_points, ring_period_ms, turns_per_second). Disconnect switches the lasers off.
 
 Tests on the card (2026-11-03, 561 nm, Modular and MetaMorph closed)
 --------------------------------------------------------------------
